@@ -1,0 +1,44 @@
+[project]
+name = "advanced-ac-configurator"
+version = "0.1.0"
+description = "Declarative, idempotent Verkada Access Control setup from a spreadsheet: one access level and one access group per classroom, so each teacher and aide can open only their classroom door."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Connor Rhodes" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "requests>=2.32",
+    "openpyxl>=3.1",
+    "flask>=3.0",
+]
+
+[project.scripts]
+ac-configurator = "advanced_ac_configurator.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/advanced_ac_configurator"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

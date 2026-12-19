@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<!-- Functional shell only. The designed GUI is a separate session's work;
+     it consumes the same JSON API, documented in docs/API.md. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Advanced AC Configurator</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+  label { display: block; margin-top: 0.75rem; }
+  input[type=text], input[type=password], input[type=file] { width: 100%; padding: 0.4rem; }
+  button { margin: 0.75rem 0.5rem 0 0; padding: 0.45rem 1rem; font-size: 1rem; }
+  button.danger { color: #a00; border-color: #a00; }
+  pre { background: #f4f4f4; padding: 1rem; overflow: auto; max-height: 32rem; }
+  .status { margin-left: 0.5rem; }
+</style>
+</head>
+<body>
+<h1>Advanced AC Configurator</h1>
+<p>Declarative Verkada access control from a spreadsheet. Plan is previewed before apply; teardown deletes only objects this tool created.</p>
+
+<label for="api-key">API key</label>
+<input type="password" id="api-key" autocomplete="off">
+
+<label for="base-url">Base URL</label>
+<input type="text" id="base-url" value="https://api.oh.verkada.com">
+
+<label for="org-id">Org ID (teardown guard)</label>
+<input type="text" id="org-id" placeholder="e.g. 9680650f-...">
+
+<label for="file">Spreadsheet (CSV or XLSX)</label>
+<input type="file" id="file" accept=".csv,.xlsx">
+
+<div>
+  <button id="btn-test">Test connection</button>
+  <button id="btn-validate">Validate</button>
+  <button id="btn-plan">Preview plan</button>
+  <button id="btn-apply">Apply</button>
+  <button id="btn-verify">Verify</button>
+  <button id="btn-teardown" class="danger">Teardown</button>
+  <span class="status" id="status"></span>
+</div>
+
+<pre id="out">ready</pre>
+
+<script>
+const out = document.getElementById("out");
+const status = document.getElementById("status");
+let sheetId = null;
+
+function setStatus(t) { status.textContent = t; }
+function show(j) { out.textContent = JSON.stringify(j, null, 2); setStatus("done"); }
+
+async function post(path, extra = {}) {
+  setStatus("working…");
+  const payload = Object.assign({
+    api_key: document.getElementById("api-key").value,
+    base_url: document.getElementById("base-url").value,
+  }, sheetId ? { sheet_id: sheetId } : {}, extra);
+  try {
+    const r = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const j = await r.json();
+    if (j.sheet_id) sheetId = j.sheet_id;
+    show(j);
+  } catch (e) { show({ error: String(e) }); setStatus("failed"); }
+}
+
+function needFile() {
+  const f = document.getElementById("file").files[0];
+  if (!f) { show({ error: "choose a spreadsheet first" }); setStatus("blocked"); return null; }
+  return f;
+}
+
+async function postWithFile(path, extra = {}) {
+  const f = needFile(); if (!f) return;
+  setStatus("uploading…");
+  const fd = new FormData();
+  fd.append("file", f);
+  try {
+    const r = await fetch(path, { method: "POST", body: fd });
+    const j = await r.json();
+    if (j.sheet_id) sheetId = j.sheet_id;
+    show(j);
+  } catch (e) { show({ error: String(e) }); setStatus("failed"); }
+}
+
+document.getElementById("btn-test").onclick = () => post("/api/test-connection");
+document.getElementById("btn-validate").onclick = () => postWithFile("/api/validate");
+document.getElementById("btn-plan").onclick = () => post("/api/plan");
+document.getElementById("btn-apply").onclick = () => post("/api/apply");
+document.getElementById("btn-verify").onclick = () => post("/api/verify");
+document.getElementById("btn-teardown").onclick = () => {
+  if (!confirm("Delete all ACCFG access levels, groups, and test users?")) return;
+  post("/api/teardown", {
+    confirm: "TEARDOWN",
+    org_id: document.getElementById("org-id").value || undefined,
+  });
+};
+</script>
+</body>
+</html>
