@@ -138,6 +138,18 @@ def parse_spreadsheet(*, text: str | None = None, data: bytes | None = None,
         result.errors.append(RowError(0, "file", "the spreadsheet has no data rows"))
         return result
 
+    # A single `name` column is accepted in place of first/last name
+    # (the GUI example sheet uses it); it splits on the last space.
+    if "name" in rows[0]:
+        for row in rows:
+            full = (row.get("name") or "").strip()
+            first, _, last = full.rpartition(" ")
+            row.setdefault("first_name", first or full)
+            row.setdefault("last_name", last)
+            if not row["first_name"]:
+                row["first_name"] = full
+            if not row["last_name"]:
+                row["last_name"] = full
     missing_columns = [c for c in REQUIRED_COLUMNS if c not in rows[0]]
     if missing_columns:
         result.errors.append(

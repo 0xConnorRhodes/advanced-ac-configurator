@@ -18,7 +18,7 @@ def parsed_from_rows(rows):
 def snapshot(fake):
     return {
         "access_users": fake.list_access_users(),
-        "access_groups": fake.list_access_groups(),
+        "access_groups": fake.access_groups_with_members(),
         "access_levels": fake.list_access_levels(),
         "doors": fake.list_doors(),
     }

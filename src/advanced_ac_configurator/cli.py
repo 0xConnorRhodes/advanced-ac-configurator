@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .planner.apply import apply_plan
 from .planner.plan import build_plan
-from .planner.teardown import teardown
+from .planner.teardown import TeardownGuardError, teardown
 from .planner.verify import verify
 from .spreadsheet.dummy import write_csv, write_xlsx
 from .spreadsheet.parser import load_spreadsheet
@@ -60,7 +60,7 @@ def _load_or_die(path: str):
 def _snapshot(client: VerkadaClient, site_id: str | None):
     return {
         "access_users": client.list_access_users(),
-        "access_groups": client.list_access_groups(),
+        "access_groups": client.access_groups_with_members(),
         "access_levels": client.list_access_levels(),
         "doors": client.list_doors(),
         "site_id": site_id,
@@ -128,17 +128,14 @@ def cmd_teardown(args) -> int:
         print("error: teardown requires --confirm TEARDOWN", file=sys.stderr)
         return 2
     client = _client(args)
-    org_id = client.get_org_id()
-    if args.org_id and org_id != args.org_id:
-        print(
-            f"error: org guard failed. The API key belongs to org {org_id}, "
-            f"you asked to tear down org {args.org_id}. Nothing was deleted.",
-            file=sys.stderr,
-        )
-        return 1
     doors = client.list_doors()
-    report = teardown(client, doors=doors)
-    _print({"org_id": org_id, **report.to_dict(), "counts": report.counts()})
+    try:
+        report = teardown(client, doors=doors, expected_site=args.site,
+                          expected_org_id=args.org_id)
+    except TeardownGuardError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    _print({**report.to_dict(), "counts": report.counts()})
     return 1 if report.errors else 0
 
 
@@ -192,6 +189,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_common(p)
     p.add_argument("--confirm", required=True, metavar="TEARDOWN", help="must be the literal string TEARDOWN")
     p.add_argument("--org-id", help="org id the key must belong to (org guard; strongly recommended)")
+    p.add_argument("--site", help="expected site name for all doors touched (site guard)")
     p.set_defaults(func=cmd_teardown)
 
     return parser

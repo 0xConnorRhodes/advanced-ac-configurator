@@ -16,7 +16,7 @@ def parsed_from_rows(rows):
 def snapshot(fake: FakeVerkada, site_id=None):
     return {
         "access_users": fake.list_access_users(),
-        "access_groups": fake.list_access_groups(),
+        "access_groups": fake.access_groups_with_members(),
         "access_levels": fake.list_access_levels(),
         "doors": fake.list_doors(),
         "site_id": site_id,
@@ -103,7 +103,7 @@ def test_partial_state_converges_without_duplicates():
     assert len(fake.groups) == 20
     assert len(fake.levels) == 20
     assert len(fake.users) == 40
-    names = [g["name"] for g in fake.list_access_groups()]
+    names = [g["name"] for g in fake.access_groups_with_members()]
     assert len(names) == len(set(names))
 
 
@@ -159,3 +159,21 @@ def test_schedule_mismatch_warns_not_updates():
 def test_ownership_prefix_in_names():
     assert owned_name("Classroom 3") == "ACCFG - Classroom 3"
     assert owned_name("Classroom <3") == "ACCFG - Classroom -3"
+
+
+def test_group_list_summaries_have_no_membership_live_shape():
+    # Regression: the live GET /v2/access/access_groups response carries
+    # only group_id and name. Planning from summaries alone re-planned
+    # every membership as an update; hydrated groups plan as noop.
+    fake = FakeVerkada(doors=sandbox_doors(classrooms=1))
+    rows = person_rows(classrooms=1)
+    ids = [fake.create_user(first_name=r["first_name"], last_name=r["last_name"],
+                            email=r["email"])["user_id"] for r in rows]
+    group = fake.create_access_group(owned_name("Classroom 1"))
+    fake.add_users_to_access_group(group["group_id"], ids)
+    summaries = fake.list_access_groups()
+    assert summaries and all("user_ids" not in g for g in summaries)
+    parsed = parsed_from_rows(rows)
+    plan = build_plan(parsed, **snapshot(fake))
+    members = [a for a in plan.actions if a.op == "ensure_group_members"]
+    assert members and all(a.disposition == NOOP for a in members)

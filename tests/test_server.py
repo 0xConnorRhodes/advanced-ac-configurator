@@ -111,6 +111,11 @@ def test_teardown_org_guard(client):
     body = resp.get_json()
     assert body["ok"] is False
     assert "org guard failed" in body["error"]
+    # a wrong site name must also abort
+    resp = client.post("/api/teardown", json={"api_key": "k", "site_name": "Other Campus", "confirm": "TEARDOWN"})
+    body = resp.get_json()
+    assert body["ok"] is False
+    assert "site guard failed" in body["error"]
 
 
 def test_full_cycle_apply_verify_teardown(client):
@@ -127,3 +132,41 @@ def test_full_cycle_apply_verify_teardown(client):
     torn2 = client.post("/api/teardown", json={"api_key": "k", "confirm": "TEARDOWN"}).get_json()
     assert torn2["counts"] == {"access_levels": 0, "access_groups": 0, "users": 0,
                                "skipped": 0, "errors": 0}
+
+
+def test_gui_contract_camel_case_and_classrooms(client):
+    # GUI posts multipart file + apiKey/baseUrl to /api/plan, then
+    # {apiKey, baseUrl, planId} JSON to /api/apply.
+    data = csv_file(person_rows())
+    data["apiKey"] = "test-key"
+    data["baseUrl"] = "https://api.oh.verkada.com"
+    resp = client.post("/api/plan", data=data, content_type="multipart/form-data")
+    body = resp.get_json()
+    assert body["ok"] is True
+    assert body["planId"]
+    assert body["peopleCount"] == 40
+    assert body["counts"]["doorsMatched"] == 20
+    assert body["counts"]["peopleCreate"] == 40
+    assert len(body["classrooms"]) == 20
+    assert body["classrooms"][0]["door"] == body["classrooms"][0]["name"]
+    assert body["classrooms"][0]["changes"]
+
+    resp = client.post("/api/apply", json={
+        "apiKey": "test-key", "baseUrl": "https://api.oh.verkada.com",
+        "planId": body["planId"],
+    })
+    applied = resp.get_json()
+    assert applied["ok"] is True
+    assert applied["applied"] == 20
+    assert all(c["error"] is None for c in applied["classrooms"])
+
+
+def test_gui_name_column_sheet(client):
+    rows = ["name,email,classroom,role"]
+    for row in person_rows(classrooms=1):
+        rows.append(f"{row['first_name']} {row['last_name']},{row['email']},"
+                    f"{row['classroom']},{row['role']}")
+    resp = client.post("/api/validate", json={"csv_text": "\n".join(rows)})
+    body = resp.get_json()
+    assert body["ok"] is True, body
+    assert body["summary"]["people"] == 2

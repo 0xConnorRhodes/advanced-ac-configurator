@@ -7,8 +7,17 @@ endpoints return JSON. Nothing here sends the API key anywhere except
 Verkada; the key is used per request and never stored server-side.
 
 The HTML currently served at `/` is a plain functional shell kept for
-end-to-end testing; replacing it is in scope for the GUI session as
-long as this contract holds.
+end-to-end testing; the designed GUI consumes this same contract.
+CamelCase field aliases (`apiKey`, `baseUrl`, `planId`) are accepted
+everywhere the snake_case names are, multipart form fields merge with
+the JSON body, and `/api/plan` plus `/api/apply` also return the
+per-classroom GUI shape (`peopleCount`, `counts`, `classrooms`,
+`applied`) alongside the raw plan/report. A spreadsheet with a single
+`name` column is accepted in place of `first_name`/`last_name`.
+
+Required API key permissions are documented in the README
+("API key permissions (exact)"): Core Command Read/Write, Access
+Control Read/Write, and Door Access Management for the site.
 
 ## Conventions
 
@@ -48,7 +57,11 @@ Body: `api_key`, `base_url`.
   "doors": [{"door_id": "...", "name": "Classroom 1", "site_id": "..."}] }
 ```
 
-Failure: `{ "ok": false, "error": "...", "status": 401 }`.
+Failure: `{ "ok": false, "error": "...", "status": 401 }`. Success
+also carries `doorCount`, `orgName`, and a `permissions` probe naming
+which read scopes the key has (`core_command_read`,
+`access_groups_read`, `access_levels_read`, each with an `_error`
+string when missing).
 
 ### `POST /api/validate`
 

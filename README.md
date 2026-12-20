@@ -40,6 +40,35 @@ Then open http://127.0.0.1:8901 in a browser. Pin a ref with
 uvx --from "git+https://github.com/0xConnorRhodes/advanced-ac-configurator@main" ac-configurator serve
 ```
 
+## API key permissions (exact)
+
+Create the key in Command as an organization admin: **Admin > Org
+Settings > API & Integrations > API Keys > Add**. Verkada API key
+permissions are chosen per product at creation and **cannot be edited
+afterward**; a key missing a scope must be replaced with a new key.
+This tool needs exactly these three endpoint permissions:
+
+| Endpoint permission       | Level      | Used for |
+| ------------------------- | ---------- | -------- |
+| Core Command              | Read/Write | Create, read, and delete users (`/v2/core/users`); audit log org check |
+| Access Control            | Read/Write | Access users, groups, group membership, access levels, doors |
+| Door Access Management    | your site  | Door access for the site whose classroom doors are managed; select that site in the picker |
+
+Read-only is not enough: every create, update, and delete call
+requires Read/Write on its product. A key with only Access Control
+Read/Write can manage groups and access levels but **cannot create
+users**; user creation fails with HTTP 401/403 until Core Command
+Read/Write is added on a new key. The GUI **Test connection** button
+probes the read scopes and names any that are missing before you
+apply. Set an expiration you will notice, and treat the key like a
+password: anyone holding it can create and delete access users in
+the org.
+
+Regional orgs use a regional base URL (shown on the API Keys page,
+for example `https://api.oh.verkada.com` for US East Ohio). The tool
+exchanges the key for a short-lived token automatically on those
+hosts.
+
 ## Generate the dummy spreadsheet
 
 ```powershell

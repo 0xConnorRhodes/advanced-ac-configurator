@@ -1,7 +1,13 @@
 """Thin Verkada public API client for access control configuration.
 
-Auth uses an org-scoped API key sent as the `x-api-key` header. Every
-method returns parsed JSON. Pagination cursors are followed internally.
+Two auth schemes exist across Verkada hosts. The classic
+`api.verkada.com` accepts the org API key directly as `x-api-key`.
+Regional hosts such as `api.oh.verkada.com` require exchanging the API
+key for a short-lived token (`POST /token`) and sending that token as
+`x-verkada-auth`. The client defaults to auto: it starts with
+`x-api-key` and switches to the token exchange on the first response
+that asks for an API token. Pagination cursors are followed
+internally.
 
 Endpoint shapes match the published OpenAPI spec (fetched 2026-12-19):
 v2 list endpoints return `items` + `cursor`; the access user list is the
@@ -12,12 +18,15 @@ sites" endpoint, so sites are derived from the `site_id` on each door.
 from __future__ import annotations
 
 import json
+import threading
+import time
 from typing import Any
 
 import requests
 
 DEFAULT_BASE_URL = "https://api.verkada.com"
 DEFAULT_TIMEOUT = 30.0
+TOKEN_TTL_SECONDS = 25 * 60  # tokens last 30 min; refresh 5 min early
 
 
 class VerkadaApiError(Exception):
@@ -40,14 +49,54 @@ class VerkadaClient:
         self.timeout = timeout
         self.session = requests.Session()
         self.session.headers.update({"x-api-key": api_key, "accept": "application/json"})
+        # Auto auth state: flip to token mode when the API demands it.
+        self._use_token = False
+        self._token_exp = 0.0
+        self._auth_lock = threading.Lock()
+
+    def _fetch_token(self) -> None:
+        resp = self.session.post(f"{self.base_url}/token", timeout=self.timeout)
+        if resp.status_code != 200:
+            raise VerkadaApiError(
+                f"POST /token returned HTTP {resp.status_code}: {resp.text[:300]}",
+                status_code=resp.status_code,
+            )
+        token = resp.json().get("token")
+        if not token:
+            raise VerkadaApiError("POST /token returned no token")
+        self.session.headers["x-verkada-auth"] = token
+        self.session.headers.pop("x-api-key", None)
+        self._token_exp = time.time() + TOKEN_TTL_SECONDS
+
+    def _auth_refresh(self) -> None:
+        with self._auth_lock:
+            if self._use_token and time.time() >= self._token_exp:
+                self._fetch_token()
+
+    def _retry_with_token(self, resp: requests.Response) -> bool:
+        """On a 'token required' rejection, switch to token auth and retry."""
+        if self._use_token or resp.status_code not in (400, 401, 403):
+            return False
+        text = resp.text.lower()
+        if "api token is required" in text or "acquired from /token" in text:
+            with self._auth_lock:
+                self._use_token = True
+                self._fetch_token()
+            return True
+        return False
 
     def _request(self, method: str, path: str, *, params: dict | None = None, json_body: dict | None = None) -> Any:
         url = f"{self.base_url}{path}"
-        try:
-            resp = self.session.request(method, url, params=params, json=json_body, timeout=self.timeout)
-        except requests.RequestException as exc:
-            raise VerkadaApiError(f"request to {url} failed: {exc}") from exc
-        if resp.status_code in (200, 201):
+        for _attempt in range(2):
+            self._auth_refresh()
+            try:
+                resp = self.session.request(method, url, params=params, json=json_body, timeout=self.timeout)
+            except requests.RequestException as exc:
+                raise VerkadaApiError(f"request to {url} failed: {exc}") from exc
+            if self._retry_with_token(resp):
+                continue
+            break
+        if resp.status_code in (200, 201, 204):
             if not resp.content:
                 return {}
             try:
@@ -95,7 +144,9 @@ class VerkadaClient:
         return self._request("POST", "/v2/core/users", json_body=body)
 
     def delete_user(self, user_id: str) -> None:
-        self._request("DELETE", f"/v2/core/users/{user_id}")
+        # Spec shape: DELETE /v2/core/users?user_id=... (query param,
+        # not a path segment; the path form returns 403).
+        self._request("DELETE", "/v2/core/users", params={"user_id": user_id})
 
     def list_access_users(self) -> list[dict]:
         """All access members: `access_members` entries with `user_id`, `email`, `full_name`."""
@@ -105,7 +156,23 @@ class VerkadaClient:
     # -- access groups ----------------------------------------------------------
 
     def list_access_groups(self) -> list[dict]:
+        """Group summaries. The live list response carries only
+        `group_id` and `name`; membership is on the detail endpoint."""
         return self._paged("GET", "/v2/access/access_groups", "items")
+
+    def access_groups_with_members(self, names: set[str] | None = None) -> list[dict]:
+        """Groups with `user_ids` hydrated from the detail endpoint.
+
+        Only groups whose name is in `names` are hydrated when given;
+        the rest keep their summary shape.
+        """
+        groups = self.list_access_groups()
+        for group in groups:
+            if names is not None and group.get("name") not in names:
+                continue
+            if "user_ids" not in group:
+                group["user_ids"] = self.get_access_group(group["group_id"]).get("user_ids", [])
+        return groups
 
     def get_access_group(self, group_id: str) -> dict:
         return self._request("GET", f"/v2/access/access_groups/{group_id}")
@@ -157,19 +224,27 @@ class VerkadaClient:
 
     def list_doors(self, site_ids: list[str] | None = None) -> list[dict]:
         extra = {"site_ids": ",".join(site_ids)} if site_ids else None
-        return self._paged("GET", "/v2/access/doors", "items", extra_params=extra)
+        doors = self._paged("GET", "/v2/access/doors", "items", extra_params=extra)
+        for door in doors:
+            # The spec shows a flat site_id; the live API nests it under
+            # `site`. Normalize so callers can rely on `site_id`.
+            if not door.get("site_id"):
+                site = door.get("site") or {}
+                door["site_id"] = site.get("site_id") if isinstance(site, dict) else None
+        return doors
 
-    def get_org_id(self) -> str:
+    def get_org_id(self) -> str | None:
         """The org this API key belongs to, read from one audit log entry.
 
-        Used by the teardown org guard: the caller must pass the org id
-        they intend to tear down, and it must match the live org.
+        Returns None when the key lacks audit-log permission (the org
+        id is then not verifiable from this key alone).
         """
-        data = self._request("GET", "/core/v1/audit_log", params={"page_size": 1})
+        try:
+            data = self._request("GET", "/core/v1/audit_log", params={"page_size": 1})
+        except VerkadaApiError:
+            return None
         for entry in data.get("logs", data.get("audit_logs", [])):
             org_id = entry.get("organization_id")
             if org_id:
                 return org_id
-        raise VerkadaApiError(
-            "could not determine the org id from the audit log; org guard cannot run"
-        )
+        return None

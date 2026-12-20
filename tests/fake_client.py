@@ -56,9 +56,18 @@ class FakeVerkada:
 
     # groups
     def list_access_groups(self):
+        # Live API shape: summaries only, no membership.
         self.calls.append(("list_access_groups",))
-        return [{"group_id": g["group_id"], "name": g["name"], "user_ids": list(g["user_ids"])}
+        return [{"group_id": g["group_id"], "name": g["name"]}
                 for g in self.groups.values()]
+
+    def access_groups_with_members(self, names=None):
+        groups = self.list_access_groups()
+        for group in groups:
+            if names is not None and group["name"] not in names:
+                continue
+            group["user_ids"] = self.get_access_group(group["group_id"])["user_ids"]
+        return groups
 
     def get_access_group(self, group_id):
         self.calls.append(("get_access_group", group_id))
