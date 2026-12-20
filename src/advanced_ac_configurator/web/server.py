@@ -100,7 +100,7 @@ def _gui_plan_shape(parsed, plan_result, doors) -> dict:
             counts["groupsCreate" if action.disposition == "create" else "groupsReuse"] += 1
         elif action.op == "ensure_access_level":
             key = {"create": "levelsCreate", "reuse": "levelsReuse",
-                   "update": "levelsUpdate"}.get(action.disposition)
+                   "update": "levelsUpdate", "noop": "levelsReuse"}.get(action.disposition)
             if key:
                 counts[key] += 1
     from ..planner.naming import owned_name
